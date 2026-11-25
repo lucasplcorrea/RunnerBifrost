@@ -1,0 +1,47 @@
+diff --git a/build.py b/build.py
+index 7df00f34..1967a95b 100755
+--- a/build.py
++++ b/build.py
+@@ -982,7 +982,7 @@ def build_flutter_windows(version, features, skip_portable_pack):
+     os.chdir('libs/portable')
+     system2('pip3 install -r requirements.txt')
+     system2(
+-        f'python3 ./generate.py -f ../../{flutter_build_dir_2} -o . -e ../../{flutter_build_dir_2}/rustdesk.exe')
++        f'python3 ./generate.py -f ../../{flutter_build_dir_2} -o . -e ../../{flutter_build_dir_2}/BifrostRemote.exe')
+     os.chdir('../..')
+     if os.path.exists('./rustdesk_portable.exe'):
+         os.replace('./target/release/rustdesk-portable-packer.exe',
+diff --git a/flutter/windows/CMakeLists.txt b/flutter/windows/CMakeLists.txt
+index 926941b8..9c17a14a 100644
+--- a/flutter/windows/CMakeLists.txt
++++ b/flutter/windows/CMakeLists.txt
+@@ -4,7 +4,7 @@ project(rustdesk LANGUAGES CXX)
+ 
+ # The name of the executable created for the application. Change this to change
+ # the on-disk name of your application.
+-set(BINARY_NAME "rustdesk")
++set(BINARY_NAME "BifrostRemote")
+ 
+ # Explicitly opt into modern CMake behaviors to avoid warnings with recent
+ # versions of CMake.
+diff --git a/flutter/windows/runner/Runner.rc b/flutter/windows/runner/Runner.rc
+index 88d18544..ca506fa5 100644
+--- a/flutter/windows/runner/Runner.rc
++++ b/flutter/windows/runner/Runner.rc
+@@ -90,12 +90,12 @@ BEGIN
+         BLOCK "040904e4"
+         BEGIN
+             VALUE "CompanyName", "Purslane Tech Pte. Ltd." "\0"
+-            VALUE "FileDescription", "RustDesk Remote Desktop" "\0"
++            VALUE "FileDescription", "BifrostRemote (based on RustDesk)" "\0"
+             VALUE "FileVersion", VERSION_AS_STRING "\0"
+-            VALUE "InternalName", "rustdesk" "\0"
++            VALUE "InternalName", "BifrostRemote" "\0"
+             VALUE "LegalCopyright", "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved." "\0"
+-            VALUE "OriginalFilename", "rustdesk.exe" "\0"
+-            VALUE "ProductName", "RustDesk" "\0"
++            VALUE "OriginalFilename", "BifrostRemote.exe" "\0"
++            VALUE "ProductName", "BifrostRemote" "\0"
+             VALUE "ProductVersion", VERSION_AS_STRING "\0"
+         END
+     END

@@ -1,0 +1,4 @@
+RUSTDESK_URL=https://github.com/rustdesk/rustdesk.git
+RUSTDESK_TAG=1.5.3
+RUSTDESK_COMMIT=95cca3f661f635b3cc85c04935fe8d96d8f432ef
+HBB_COMMON_COMMIT=fae47e024dd83cef6aaecde0aa7d11731df11649

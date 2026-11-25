@@ -1,0 +1,90 @@
+# Verificações rápidas no Linux, sem compilar:
+#
+# - a cada push: os patches ainda se aplicam ao RustDesk fixado em upstream.lock;
+# - todo dia: se o RustDesk publicou uma versão nova, abre uma issue dizendo se
+#   os patches se aplicam a ela sem ajuste.
+#
+# Este arquivo é mantido no repositório interno do Bifrost, em remote-client/,
+# e copiado para cá por scripts/publish-github.sh. Não edite pelo GitHub.
+name: Check BifrostRemote
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 9 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  patches:
+    name: Patches na versão fixada
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Preparar a fonte
+        run: ./scripts/prepare-source.sh "$RUNNER_TEMP/rustdesk"
+
+  upstream:
+    name: Nova versão do RustDesk
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Comparar com a última release do RustDesk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current="$(sed -n 's/^RUSTDESK_TAG=//p' upstream.lock)"
+          latest="$(gh api repos/rustdesk/rustdesk/releases/latest --jq .tag_name)"
+          if [[ ! "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::warning::Tag inesperada na última release do RustDesk: $latest"
+            exit 0
+          fi
+          newest="$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n 1)"
+          if [[ "$latest" == "$current" || "$newest" != "$latest" ]]; then
+            echo "RustDesk $current continua sendo a versão mais recente."
+            exit 0
+          fi
+
+          title="RustDesk $latest disponível"
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --search "\"$title\" in:title" --json number --jq length)"
+          if [[ "$existing" != "0" ]]; then
+            echo "Já existe uma issue para o RustDesk $latest."
+            exit 0
+          fi
+
+          source="$RUNNER_TEMP/rustdesk-$latest"
+          git clone --quiet --filter=blob:none --depth 1 --branch "$latest" https://github.com/rustdesk/rustdesk.git "$source"
+          commit="$(git -C "$source" rev-parse HEAD)"
+          result=""
+          for patch in patches/*.patch; do
+            if output="$(git -C "$source" apply --check "$GITHUB_WORKSPACE/$patch" 2>&1)"; then
+              result+="- \`$(basename "$patch")\`: aplica sem ajuste"$'\n'
+            else
+              result+="- \`$(basename "$patch")\`: **não aplica**"$'\n\n```\n'"$output"$'\n```\n'
+            fi
+          done
+
+          {
+            echo "O RustDesk publicou a versão **$latest** (commit \`$commit\`). Este repositório está fixado na $current."
+            echo
+            echo "Resultado dos patches na $latest:"
+            echo
+            printf '%s\n' "$result"
+            echo "Antes de gerar um candidato, confira se o instalador, o desinstalador e o atualizador mudaram:"
+            echo "eles podem ter ganhado nomes fixos que quebram o isolamento do BifrostRemote."
+            echo
+            echo "Passo a passo: seção \"Atualizar para uma nova versão do RustDesk\" do README."
+          } > "$RUNNER_TEMP/body.md"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/body.md"
