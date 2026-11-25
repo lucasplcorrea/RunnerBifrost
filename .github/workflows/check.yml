@@ -85,6 +85,6 @@ jobs:
             echo "Antes de gerar um candidato, confira se o instalador, o desinstalador e o atualizador mudaram:"
             echo "eles podem ter ganhado nomes fixos que quebram o isolamento do BifrostRemote."
             echo
-            echo "Passo a passo: seção \"Atualizar para uma nova versão do RustDesk\" do README."
+            echo "Siga o procedimento de atualização da documentação interna do BifrostRemote."
           } > "$RUNNER_TEMP/body.md"
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/body.md"
