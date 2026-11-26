@@ -59,5 +59,14 @@ for patch_file in "${client_dir}"/patches/*.patch; do
   git -C "${destination}" apply "${patch_file}"
 done
 
+# Marca da BC2C: ícones, logotipos e rótulo do instalador, gerados por
+# branding/generate.py. Os caminhos dentro de branding/files/ são os da fonte.
+echo "Aplicando a marca da BC2C..."
+(cd "${client_dir}/branding/files" && find . -type f -print0) | while IFS= read -r -d '' asset; do
+  target="${destination}/${asset#./}"
+  mkdir -p "$(dirname "${target}")"
+  cp "${client_dir}/branding/files/${asset#./}" "${target}"
+done
+
 echo "Fonte preparada em ${destination}"
 echo "Nenhum binário foi compilado."

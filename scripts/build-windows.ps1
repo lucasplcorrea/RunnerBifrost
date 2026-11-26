@@ -361,6 +361,16 @@ $buildScript = Get-Content -LiteralPath (Join-Path $source "build.py") -Raw
 if ($buildScript -notmatch [regex]::Escape('{flutter_build_dir_2}/BifrostRemote.exe')) {
     throw "O empacotador portátil não usa BifrostRemote.exe. Prepare a fonte novamente com todos os patches."
 }
+# A marca da BC2C é copiada por prepare-source.sh; sem ela o cliente sairia com o
+# ícone e o logotipo do RustDesk.
+$brandingRoot = Join-Path $clientDirectory "branding\files"
+foreach ($asset in Get-ChildItem -LiteralPath $brandingRoot -Recurse -File) {
+    $relative = $asset.FullName.Substring($brandingRoot.Length).TrimStart("\", "/")
+    $target = Join-Path $source $relative
+    if (-not (Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $asset.FullName).Hash) {
+        throw "Arquivo de marca ausente ou diferente na fonte: $relative. Prepare a fonte novamente."
+    }
+}
 $hbbConfig = Join-Path $source "libs\hbb_common\src\config.rs"
 Set-EmbeddedServer -ConfigPath $hbbConfig -ValidateOnly
 $serverConfigured = -not ([string]::IsNullOrWhiteSpace($RendezvousServer) -and [string]::IsNullOrWhiteSpace($ServerKey))

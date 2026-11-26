@@ -10,6 +10,7 @@ Este repositório contém apenas o necessário para compilar o cliente:
 | `upstream.lock` | versão e commit do RustDesk usados como base |
 | `build.lock` | versões e hashes das ferramentas de build |
 | `patches/` | modificações aplicadas sobre o RustDesk |
+| `branding/` | ícones e logotipos da BC2C aplicados ao cliente |
 | `scripts/` | preparação da fonte e build no Windows |
 | `.github/workflows/` | build e verificações no GitHub Actions |
 
@@ -27,6 +28,9 @@ Este repositório contém apenas o necessário para compilar o cliente:
 Distribuído sob a [AGPL-3.0](LICENSE), a mesma licença do RustDesk. O
 código-fonte de cada Release é o RustDesk da versão indicada em `upstream.lock`
 com os patches da tag correspondente.
+
+Os logotipos e o nome BC2C em `branding/` são marcas da BC2C Tecnologia e não
+são licenciados pela AGPL-3.0; não os use em outros produtos.
 
 ## Manutenção
 
