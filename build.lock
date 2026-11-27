@@ -11,3 +11,6 @@ FLUTTER_BUILD_URL=https://storage.googleapis.com/flutter_infra_release/releases/
 FLUTTER_BUILD_SHA256=b8a7485acd3c6fb23a76b7ac09f89e8d93d62fbff7147c6f5f8c5686d949eeac
 RUSTDESK_ENGINE_URL=https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip
 RUSTDESK_ENGINE_SHA256=ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e
+NUGET_VERSION=6.11.1
+NUGET_URL=https://dist.nuget.org/win-x86-commandline/v6.11.1/nuget.exe
+NUGET_SHA256=c0ddc9cb0633c4607da7e8028eb4f91248c8b74e45a68b0c79fcfa7d78c2a481

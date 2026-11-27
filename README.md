@@ -19,7 +19,7 @@ Este repositório contém apenas o necessário para compilar o cliente:
 - **Build BifrostRemote**: compila em `windows-2022`. Executado manualmente,
   guarda o instalador como artefato da execução; executado por uma tag
   `v<versão do RustDesk>-bc2c.<N>`, publica uma Release com o instalador, o
-  SHA-256 e o manifesto do build.
+  pacote MSI (instalação por GPO), os SHA-256 e o manifesto do build.
 - **Check BifrostRemote**: confere se os patches se aplicam à versão fixada e,
   diariamente, abre uma issue quando o RustDesk publica uma versão nova.
 

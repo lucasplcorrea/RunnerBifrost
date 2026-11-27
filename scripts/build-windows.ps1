@@ -304,6 +304,30 @@ function Test-BinaryContains {
     return $content.IndexOf($Text, $comparison) -ge 0
 }
 
+function Get-MsiColumnValues {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Query
+    )
+
+    # O objeto COM do Windows Installer não expõe tipos ao PowerShell 5.1;
+    # os métodos precisam ser chamados por InvokeMember.
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $database = $installer.GetType().InvokeMember("OpenDatabase", "InvokeMethod", $null, $installer, @($Path, 0))
+    $view = $database.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $database, @($Query))
+    [void]$view.GetType().InvokeMember("Execute", "InvokeMethod", $null, $view, $null)
+    $values = @()
+    while ($true) {
+        $record = $view.GetType().InvokeMember("Fetch", "InvokeMethod", $null, $view, $null)
+        if ($null -eq $record) { break }
+        $values += $record.GetType().InvokeMember("StringData", "GetProperty", $null, $record, 1)
+    }
+    [void]$view.GetType().InvokeMember("Close", "InvokeMethod", $null, $view, $null)
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($view)
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($database)
+    return $values
+}
+
 function Install-CargoTool {
     param(
         [Parameter(Mandatory = $true)][string]$Cargo,
@@ -433,6 +457,12 @@ foreach ($component in $requiredVisualStudioComponents) {
 if ($missingVisualStudioComponents.Count -gt 0) {
     throw "Componentes ausentes no Visual Studio: $($missingVisualStudioComponents -join '; '). Abra o Visual Studio Installer, escolha Modificar e instale-os em Componentes individuais."
 }
+# O pacote MSI (res\msi do RustDesk, WiX 4) é compilado com o MSBuild do Visual Studio.
+$msbuild = @(& $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe") | Select-Object -First 1
+if ([string]::IsNullOrWhiteSpace($msbuild)) {
+    throw "MSBuild do Visual Studio não encontrado; ele é necessário para gerar o pacote MSI."
+}
+$msbuild = $msbuild.Trim()
 
 $windowsSdkIncludeRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Include"
 $windowsSdkVersion = Get-ChildItem -LiteralPath $windowsSdkIncludeRoot -Directory -ErrorAction SilentlyContinue |
@@ -454,6 +484,7 @@ if ($PreflightOnly) {
     Write-Host "Visual Studio: $visualStudioPath"
     Write-Host "MSVC v142:     disponível"
     Write-Host "CMake:         disponível"
+    Write-Host "MSBuild:       $msbuild"
     Write-Host "Windows SDK:   $($windowsSdkVersion.Name)"
     Write-Host "Symlinks:      disponíveis"
     Write-Host "Executável:    BifrostRemote.exe"
@@ -655,17 +686,70 @@ if (Test-BinaryContains -Path $upstreamArtifact -Text ".\rustdesk.exe" -IgnoreCa
     throw "O pacote portátil ainda contém rustdesk.exe."
 }
 
+Write-Host ""
+Write-Host "Gerando o pacote MSI..."
+# Projeto res\msi do próprio RustDesk. O UpgradeCode é derivado do nome do
+# executável: diferente do RustDesk oficial (os dois convivem) e igual entre as
+# versões do BifrostRemote, para que uma GPO com versão nova atualize a anterior.
+$expectedUpgradeCode = "{45801C06-9918-5F58-B1F2-314415FC21CE}"
+$nuget = Join-Path $CacheDirectory "nuget-$($buildLock.NUGET_VERSION).exe"
+Get-CheckedDownload -Url $buildLock.NUGET_URL -Sha256 $buildLock.NUGET_SHA256 -Destination $nuget
+$msiProject = Join-Path $source "res\msi"
+# preprocess.py reescreve res\msi; um build anterior na mesma fonte deixaria
+# componentes duplicados.
+Invoke-Native -FilePath $git -Arguments @("-C", $source, "checkout", "--", "res/msi")
+Invoke-Native -FilePath $git -Arguments @("-C", $source, "clean", "-fdxq", "--", "res/msi")
+Push-Location $msiProject
+try {
+    Invoke-Native -FilePath $python -Arguments @(
+        ".\preprocess.py", "--app-name", "BifrostRemote", "--manufacturer", "BC2C Tecnologia",
+        "--version", $upstreamLock.RUSTDESK_TAG, "--dist-dir", $releaseDirectory
+    )
+    Invoke-Native -FilePath $nuget -Arguments @("restore", "msi.sln")
+    Invoke-Native -FilePath $msbuild -Arguments @(
+        "msi.sln", "-p:Configuration=Release", "-p:Platform=x64", "-p:TargetVersion=Windows10"
+    )
+} finally {
+    Pop-Location
+}
+$builtMsi = @(Get-ChildItem -LiteralPath (Join-Path $msiProject "Package\bin") -Recurse -Filter "Package.msi" |
+    Where-Object { $_.FullName -match '\\Release\\en-us\\' }) | Select-Object -First 1
+if ($null -eq $builtMsi) {
+    throw "Package.msi não foi gerado."
+}
+$msiProductName = @(Get-MsiColumnValues -Path $builtMsi.FullName -Query "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductName'")
+$msiUpgradeCode = @(Get-MsiColumnValues -Path $builtMsi.FullName -Query "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='UpgradeCode'")
+$msiFiles = @(Get-MsiColumnValues -Path $builtMsi.FullName -Query "SELECT ``FileName`` FROM ``File``")
+if ($msiProductName -notcontains "BifrostRemote") {
+    throw "O MSI não se chama BifrostRemote: $($msiProductName -join ', ')"
+}
+if ($msiUpgradeCode -notcontains $expectedUpgradeCode) {
+    throw "UpgradeCode inesperado no MSI: $($msiUpgradeCode -join ', '); esperado $expectedUpgradeCode. Uma GPO não atualizaria a versão anterior."
+}
+if (-not ($msiFiles | Where-Object { $_ -match '(^|\|)BifrostRemote\.exe$' })) {
+    throw "O MSI não contém BifrostRemote.exe."
+}
+if (-not ($msiFiles | Where-Object { $_ -match '(^|\|)librustdesk\.dll$' })) {
+    throw "O MSI não contém librustdesk.dll."
+}
+if ($msiFiles | Where-Object { $_ -match '(^|\|)rustdesk\.exe$' }) {
+    throw "O MSI ainda contém rustdesk.exe."
+}
+
 # Um nome terminado em install.exe faz o RustDesk abrir a tela de instalação,
 # que também oferece "Executar sem instalar" para atendimentos pontuais. Se o
 # navegador renomear o arquivo, ele abre a janela normal, que mostra o ID e
 # também permite instalar.
 $baseName = "BifrostRemote-$($upstreamLock.RUSTDESK_TAG)-lab-windows-x64"
+# O MSI é para distribuição por GPO em máquinas sem registro no Bifrost; o
+# /suporte e a atualização automática usam só o artefato "install".
 $artifacts = @(
-    [PSCustomObject]@{ Name = "$baseName-install.exe"; Mode = "install" }
+    [PSCustomObject]@{ Name = "$baseName-install.exe"; Mode = "install"; Source = $upstreamArtifact },
+    [PSCustomObject]@{ Name = "$baseName.msi"; Mode = "msi"; Source = $builtMsi.FullName }
 )
 foreach ($item in $artifacts) {
     $path = Join-Path $OutputDirectory $item.Name
-    Copy-Item -LiteralPath $upstreamArtifact -Destination $path -Force
+    Copy-Item -LiteralPath $item.Source -Destination $path -Force
     $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
     Set-Content -LiteralPath "$path.sha256" -Value "$hash  $($item.Name)" -Encoding Ascii
     $item | Add-Member -NotePropertyName Sha256 -NotePropertyValue $hash
@@ -704,6 +788,7 @@ $manifest = [ordered]@{
     server = [ordered]@{ rendezvous = $RendezvousServer; publicKey = $ServerKey }
     signed = $false
     builtAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    msiUpgradeCode = $expectedUpgradeCode
     artifacts = @($artifacts | ForEach-Object { [ordered]@{ name = $_.Name; mode = $_.Mode; sha256 = $_.Sha256 } })
 }
 $manifestPath = Join-Path $OutputDirectory "$baseName.manifest.json"

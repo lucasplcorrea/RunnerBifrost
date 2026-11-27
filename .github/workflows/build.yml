@@ -3,8 +3,9 @@
 # - "Run workflow" (workflow_dispatch): gera um candidato e o guarda como
 #   artefato da execução por 30 dias, para testar na VM.
 # - Tag v<versão do RustDesk>-bc2c.<N> (por exemplo v1.5.3-bc2c.1): gera o
-#   mesmo candidato e cria uma Release pública com o instalador, o .sha256 e o
-#   manifesto. A publicação em bifrost.bc2c.com.br/suporte continua manual.
+#   mesmo candidato e cria uma Release pública com o instalador, o pacote MSI
+#   (para GPO), os .sha256 e o manifesto. A publicação em
+#   bifrost.bc2c.com.br/suporte continua manual.
 #
 # Este arquivo é mantido no repositório interno do Bifrost, em remote-client/,
 # e copiado para cá por scripts/publish-github.sh. Não edite pelo GitHub.
@@ -140,19 +141,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd out
-          installer="$(ls -- *-install.exe)"
-          sha256sum -c -- "$installer.sha256"
+          ls -- *-install.exe *.msi >/dev/null
+          for checksum in *.sha256; do sha256sum -c -- "$checksum"; done
           upstream="$(jq -r .upstream.tag -- *.manifest.json)"
           {
             echo "BifrostRemote baseado no RustDesk $upstream, servidor BC2C embutido."
             echo
-            echo "SHA-256 do instalador:"
+            echo "- \`-install.exe\`: instalador para uso individual."
+            echo "- \`.msi\`: pacote para distribuição por GPO, instalado para a máquina inteira."
+            echo
+            echo "SHA-256:"
             echo
             echo '```'
-            cat -- "$installer.sha256"
+            cat -- *.sha256
             echo '```'
             echo
-            echo "O executável não tem assinatura Authenticode. O código-fonte desta versão é o RustDesk $upstream com os patches deste repositório na tag $GITHUB_REF_NAME."
+            echo "Os arquivos não têm assinatura Authenticode. O código-fonte desta versão é o RustDesk $upstream com os patches deste repositório na tag $GITHUB_REF_NAME."
           } > ../notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "BifrostRemote $GITHUB_REF_NAME" --notes-file ../notes.md -- *
