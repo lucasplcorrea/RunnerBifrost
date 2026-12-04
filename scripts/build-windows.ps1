@@ -685,6 +685,18 @@ if (-not (Test-BinaryContains -Path $upstreamArtifact -Text ".\BifrostRemote.exe
 if (Test-BinaryContains -Path $upstreamArtifact -Text ".\rustdesk.exe" -IgnoreCase) {
     throw "O pacote portátil ainda contém rustdesk.exe."
 }
+# Metadados padronizados (patch 0003): os antivírus comparam empresa, produto e
+# nome original; um executável BifrostRemote assinado como Purslane/RustDesk
+# parece disfarce.
+foreach ($binary in @(
+    @{ Path = (Join-Path $releaseDirectory "BifrostRemote.exe"); Description = "Acesso remoto BC2C" },
+    @{ Path = $upstreamArtifact; Description = "Instalador do Acesso remoto BC2C" }
+)) {
+    $info = (Get-Item -LiteralPath $binary.Path).VersionInfo
+    if ($info.CompanyName -ne "BC2C Tecnologia" -or $info.ProductName -ne "Bifrost Remote" -or $info.FileDescription -ne $binary.Description) {
+        throw "Metadados inesperados em $($binary.Path): empresa '$($info.CompanyName)', produto '$($info.ProductName)', descrição '$($info.FileDescription)'."
+    }
+}
 
 Write-Host ""
 Write-Host "Gerando o pacote MSI..."
@@ -740,7 +752,7 @@ if ($msiFiles | Where-Object { $_ -match '(^|\|)rustdesk\.exe$' }) {
 # que também oferece "Executar sem instalar" para atendimentos pontuais. Se o
 # navegador renomear o arquivo, ele abre a janela normal, que mostra o ID e
 # também permite instalar.
-$baseName = "BifrostRemote-$($upstreamLock.RUSTDESK_TAG)-lab-windows-x64"
+$baseName = "bifrost-remote-$($upstreamLock.RUSTDESK_TAG)"
 # O MSI é para distribuição por GPO em máquinas sem registro no Bifrost; o
 # /suporte e a atualização automática usam só o artefato "install".
 $artifacts = @(

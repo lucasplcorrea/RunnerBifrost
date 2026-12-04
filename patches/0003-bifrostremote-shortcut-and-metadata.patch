@@ -1,0 +1,167 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 625f45d5..5595ae87 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -259,10 +259,11 @@ webrtc-util = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d
+ webrtc-sctp = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63" }
+ 
+ [package.metadata.winres]
+-LegalCopyright = "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved."
+-ProductName = "RustDesk"
+-FileDescription = "RustDesk Remote Desktop"
+-OriginalFilename = "rustdesk.exe"
++LegalCopyright = "Copyright © 2026 BC2C Tecnologia. Baseado no RustDesk, © Purslane Tech Pte. Ltd., AGPL-3.0."
++CompanyName = "BC2C Tecnologia"
++ProductName = "Bifrost Remote"
++FileDescription = "Bifrost Remote - biblioteca"
++OriginalFilename = "librustdesk.dll"
+ 
+ [target.'cfg(target_os="windows")'.build-dependencies]
+ winres = "0.1"
+diff --git a/flutter/windows/runner/Runner.rc b/flutter/windows/runner/Runner.rc
+index ca506fa5..49a0dc48 100644
+--- a/flutter/windows/runner/Runner.rc
++++ b/flutter/windows/runner/Runner.rc
+@@ -89,13 +89,13 @@ BEGIN
+     BEGIN
+         BLOCK "040904e4"
+         BEGIN
+-            VALUE "CompanyName", "Purslane Tech Pte. Ltd." "\0"
+-            VALUE "FileDescription", "BifrostRemote (based on RustDesk)" "\0"
++            VALUE "CompanyName", "BC2C Tecnologia" "\0"
++            VALUE "FileDescription", "Acesso remoto BC2C" "\0"
+             VALUE "FileVersion", VERSION_AS_STRING "\0"
+             VALUE "InternalName", "BifrostRemote" "\0"
+-            VALUE "LegalCopyright", "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved." "\0"
++            VALUE "LegalCopyright", "Copyright © 2026 BC2C Tecnologia. Baseado no RustDesk, © Purslane Tech Pte. Ltd., AGPL-3.0." "\0"
+             VALUE "OriginalFilename", "BifrostRemote.exe" "\0"
+-            VALUE "ProductName", "BifrostRemote" "\0"
++            VALUE "ProductName", "Bifrost Remote" "\0"
+             VALUE "ProductVersion", VERSION_AS_STRING "\0"
+         END
+     END
+diff --git a/libs/portable/Cargo.toml b/libs/portable/Cargo.toml
+index 2074525d..6b8f5e16 100644
+--- a/libs/portable/Cargo.toml
++++ b/libs/portable/Cargo.toml
+@@ -27,10 +27,11 @@ windows = { version = "0.61", features = [
+ native-windows-gui = {version = "1.0", default-features = false, features = ["animation-timer", "image-decoder"]}
+ 
+ [package.metadata.winres]
+-LegalCopyright = "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved."
+-ProductName = "RustDesk"
+-OriginalFilename = "rustdesk.exe"
+-FileDescription = "RustDesk Remote Desktop"
++LegalCopyright = "Copyright © 2026 BC2C Tecnologia. Baseado no RustDesk, © Purslane Tech Pte. Ltd., AGPL-3.0."
++CompanyName = "BC2C Tecnologia"
++ProductName = "Bifrost Remote"
++OriginalFilename = "bifrost-remote-install.exe"
++FileDescription = "Instalador do Acesso remoto BC2C"
+ #ProductVersion = ""
+ 
+ [target.'cfg(target_os="windows")'.build-dependencies]
+diff --git a/res/msi/Package/Language/Package.en-us.wxl b/res/msi/Package/Language/Package.en-us.wxl
+index 74919e04..54978905 100644
+--- a/res/msi/Package/Language/Package.en-us.wxl
++++ b/res/msi/Package/Language/Package.en-us.wxl
+@@ -24,8 +24,8 @@ This file contains the declaration of all the localizable strings.
+ 	<String Id="F_LAVFilters" Value="LAV Filters" />
+ 	<String Id="F_LAVFilters_Desc" Value="Recommended directshow filters for best audio and video playback experience." />
+ 
+-	<String Id="SC_Client" Value="RustDesk" />
+-	<String Id="SC_Client_Desc" Value="Start RustDesk." />
++	<String Id="SC_Client" Value="Acesso remoto BC2C" />
++	<String Id="SC_Client_Desc" Value="Abre o Acesso remoto BC2C." />
+ 
+ 	<String Id="SC_Client_Tray" Value="RustDesk Tray" />
+ 	<String Id="SC_Client_Tray_Desc" Value="Start RustDesk tray." />
+diff --git a/src/bifrost_product.rs b/src/bifrost_product.rs
+index b14906fe..816033bf 100644
+--- a/src/bifrost_product.rs
++++ b/src/bifrost_product.rs
+@@ -5,6 +5,9 @@
+ 
+ pub const APP_NAME: &str = "BifrostRemote";
+ pub const BROKER_EXE: &str = "RuntimeBroker_bifrostremote.exe";
++/// Nome dos atalhos da área de trabalho e do menu Iniciar. Só o atalho muda:
++/// serviço, pastas e configuração continuam com `APP_NAME`.
++pub const SHORTCUT_NAME: &str = "Acesso remoto BC2C";
+ 
+ pub const fn is_bifrost_product() -> bool {
+     true
+@@ -24,6 +27,13 @@ mod tests {
+         assert_ne!(APP_NAME.to_lowercase(), "rustdesk");
+     }
+ 
++    #[test]
++    fn shortcut_name_is_a_valid_file_name() {
++        assert!(!SHORTCUT_NAME.is_empty());
++        assert!(SHORTCUT_NAME.is_ascii());
++        assert!(!SHORTCUT_NAME.contains(|c: char| "\\/:*?\"<>|%".contains(c)));
++    }
++
+     #[test]
+     fn broker_name_is_product_specific() {
+         assert_eq!(
+diff --git a/src/platform/windows.rs b/src/platform/windows.rs
+index 95293013..f41b931a 100644
+--- a/src/platform/windows.rs
++++ b/src/platform/windows.rs
+@@ -1644,6 +1644,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
+         version_build = versions[2];
+     }
+     let app_name = crate::get_app_name();
++    let shortcut_name = crate::bifrost_product::SHORTCUT_NAME;
+ 
+     let current_exe = std::env::current_exe()?;
+     let cur_exe = current_exe
+@@ -1668,7 +1669,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
+     let tmp_path = "%RUSTDESK_OUTPUT_DIR%".to_owned();
+     let (mk_shortcut_commands, mk_shortcut_file) = staged_shortcut_commands(
+         shortcut_bytes(&exe, None, shortcut_icon_location.as_deref())?,
+-        &format!("{app_name}.lnk"),
++        &format!("{shortcut_name}.lnk"),
+     )?;
+     let (uninstall_shortcut_commands, uninstall_shortcut_file) = staged_shortcut_commands(
+         shortcut_bytes(&exe, Some("--uninstall"), Some("msiexec.exe"))?,
+@@ -1684,7 +1685,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
+         shortcuts = format!(
+             "copy /Y \"{}\\{}.lnk\" \"%PUBLIC%\\Desktop\\\"",
+             tmp_path,
+-            crate::get_app_name()
++            shortcut_name
+         );
+         reg_value_desktop_shortcuts = "1".to_owned();
+     }
+@@ -1692,7 +1693,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
+         shortcuts = format!(
+             "{shortcuts}
+ md \"{start_menu}\"
+-copy /Y \"{tmp_path}\\{app_name}.lnk\" \"{start_menu}\\\"
++copy /Y \"{tmp_path}\\{shortcut_name}.lnk\" \"{start_menu}\\\"
+ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{start_menu}\\\"
+      "
+         );
+@@ -1716,7 +1717,7 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{start_menu}\\\"
+     // Note: without if exist, the bat may exit in advance on some Windows7 https://github.com/rustdesk/rustdesk/issues/895
+     let dels = format!(
+         "
+-if exist \"{tmp_path}\\{app_name}.lnk\" del /f /q \"{tmp_path}\\{app_name}.lnk\"
++if exist \"{tmp_path}\\{shortcut_name}.lnk\" del /f /q \"{tmp_path}\\{shortcut_name}.lnk\"
+ if exist \"{tmp_path}\\Uninstall {app_name}.lnk\" del /f /q \"{tmp_path}\\Uninstall {app_name}.lnk\"
+ if exist \"{tmp_path}\\{app_name} Tray.lnk\" del /f /q \"{tmp_path}\\{app_name} Tray.lnk\"
+         "
+@@ -1893,11 +1894,13 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
+     if exist \"{path}\" rd /s /q \"{path}\"
+     if exist \"{start_menu}\" rd /s /q \"{start_menu}\"
+     if exist \"%PUBLIC%\\Desktop\\{app_name}.lnk\" del /f /q \"%PUBLIC%\\Desktop\\{app_name}.lnk\"
++    if exist \"%PUBLIC%\\Desktop\\{shortcut_name}.lnk\" del /f /q \"%PUBLIC%\\Desktop\\{shortcut_name}.lnk\"
+     if exist \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\" del /f /q \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\"
+     ",
+         before_uninstall=get_before_uninstall(kill_self)?,
+         uninstall_amyuni_idd=get_uninstall_amyuni_idd(),
+         app_name = crate::get_app_name(),
++        shortcut_name = crate::bifrost_product::SHORTCUT_NAME,
+     ))
+ }
+ 
