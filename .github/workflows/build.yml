@@ -7,6 +7,10 @@
 #   (para GPO), os .sha256 e o manifesto. A publicação em
 #   bifrost.bc2c.com.br/suporte continua manual.
 #
+# Dois jobs independentes: "windows" (Flutter, x64, Windows 10+) e
+# "windows-sciter" (sciter, x86, Windows 7 / Server 2008 R2), que reproduz o
+# job build-for-windows-sciter do RustDesk.
+#
 # Este arquivo é mantido no repositório interno do Bifrost, em remote-client/,
 # e copiado para cá por scripts/publish-github.sh. Não edite pelo GitHub.
 name: Build BifrostRemote
@@ -122,9 +126,77 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  windows-sciter:
+    name: Windows x86 (sciter, Windows 7)
+    runs-on: windows-2022
+    timeout-minutes: 300
+    steps:
+      - name: Habilitar caminhos longos no Git
+        run: git config --global core.longpaths true
+
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Ler versões fixadas
+        id: lock
+        shell: bash
+        run: |
+          rustdesk_tag="$(sed -n 's/^RUSTDESK_TAG=//p' upstream.lock)"
+          llvm="$(sed -n 's/^LLVM_VERSION=//p' build.lock)"
+          echo "rustdesk=$rustdesk_tag" >> "$GITHUB_OUTPUT"
+          echo "llvm=$llvm" >> "$GITHUB_OUTPUT"
+
+      # LLVM oficial de 32 bits (LLVM-<versão>-win32.exe), a mesma ação usada
+      # pelo RustDesk: o bindgen roda dentro dos build scripts i686.
+      - name: Instalar LLVM ${{ steps.lock.outputs.llvm }} (32 bits)
+        uses: rustdesk-org/install-llvm-action-32bit@6aa7d9ad3df84dff01cd4596dd0fc880a7f47fce # sem tag; commit de 2026-05-26
+        with:
+          version: ${{ steps.lock.outputs.llvm }}
+          directory: ${{ runner.temp }}/llvm32
+
+      - name: Apontar LIBCLANG_PATH para o LLVM de 32 bits
+        shell: powershell
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP "llvm32\bin"
+          if (-not (Test-Path -LiteralPath (Join-Path $bin "libclang.dll"))) { throw "libclang.dll não encontrado em $bin" }
+          "LIBCLANG_PATH=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Restaurar cache do vcpkg x86
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/bifrost-sciter-cache
+            !${{ runner.temp }}/bifrost-sciter-cache/vcpkg/buildtrees
+            !${{ runner.temp }}/bifrost-sciter-cache/vcpkg/downloads
+            !${{ runner.temp }}/bifrost-sciter-cache/vcpkg/packages
+          key: bifrost-sciter-v1-${{ hashFiles('build.lock') }}-${{ hashFiles('upstream.lock') }}
+          restore-keys: bifrost-sciter-v1-${{ hashFiles('build.lock') }}-
+
+      - name: Preparar a fonte do RustDesk com os patches
+        shell: bash
+        run: ./scripts/prepare-source.sh "$(cygpath -m "$RUNNER_TEMP")/rd-sciter"
+
+      - name: Compilar
+        shell: powershell
+        run: |
+          .\scripts\build-windows-sciter.ps1 `
+            -SourceDirectory (Join-Path $env:RUNNER_TEMP "rd-sciter") `
+            -OutputDirectory (Join-Path $env:RUNNER_TEMP "out") `
+            -CacheDirectory (Join-Path $env:RUNNER_TEMP "bifrost-sciter-cache") `
+            -RendezvousServer $env:RENDEZVOUS_SERVER `
+            -ServerKey $env:SERVER_KEY
+
+      - name: Guardar os artefatos
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: BifrostRemote-${{ steps.lock.outputs.rustdesk }}-legacy-x86-${{ github.run_number }}
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+          retention-days: 30
+
   release:
     name: Publicar Release
-    needs: windows
+    needs: [windows, windows-sciter]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
@@ -141,13 +213,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd out
-          ls -- *-install.exe *.msi >/dev/null
+          ls -- *-install.exe *-legacy-x86-install.exe *.msi >/dev/null
           for checksum in *.sha256; do sha256sum -c -- "$checksum"; done
-          upstream="$(jq -r .upstream.tag -- *.manifest.json)"
+          upstream="$(jq -rs 'map(.upstream.tag) | unique | join(", ")' -- *.manifest.json)"
           {
             echo "BifrostRemote baseado no RustDesk $upstream, servidor BC2C embutido."
             echo
-            echo "- \`-install.exe\`: instalador para uso individual."
+            echo "- \`-install.exe\`: instalador para uso individual (Windows 10 ou mais novo, x64)."
+            echo "- \`-legacy-x86-install.exe\`: instalador com a interface sciter, 32 bits, para Windows 7 e Server 2008 R2."
             echo "- \`.msi\`: pacote para distribuição por GPO, instalado para a máquina inteira."
             echo
             echo "SHA-256:"

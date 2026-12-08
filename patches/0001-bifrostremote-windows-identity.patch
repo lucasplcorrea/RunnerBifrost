@@ -61,18 +61,18 @@ index 00000000..b14906fe
 +    }
 +}
 diff --git a/src/common.rs b/src/common.rs
-index 4bc5bc2d..62ff482a 100644
+index 12916ab4..85dcb821 100644
 --- a/src/common.rs
 +++ b/src/common.rs
-@@ -121,6 +121,7 @@ impl Drop for SimpleCallOnReturn {
+@@ -129,6 +129,7 @@ pub fn init_sodium() {
  }
  
  pub fn global_init() -> bool {
 +    crate::bifrost_product::init();
+     init_sodium();
      #[cfg(all(target_os = "linux", feature = "drm"))]
      crate::platform::linux::dispatch_wayland_display_probe();
-     #[cfg(target_os = "linux")]
-@@ -1058,6 +1059,7 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
+@@ -1067,6 +1068,7 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
  }
  
  pub fn check_software_update() {
@@ -93,10 +93,10 @@ index f6e48a1b..872dd16b 100644
  pub mod common;
  #[cfg(not(any(target_os = "ios")))]
 diff --git a/src/platform/windows.rs b/src/platform/windows.rs
-index a09783dc..95293013 100644
+index ade16293..a487e8b0 100644
 --- a/src/platform/windows.rs
 +++ b/src/platform/windows.rs
-@@ -1247,8 +1247,8 @@ pub fn portable_service_logon_helper_paths() -> Option<(PathBuf, PathBuf)> {
+@@ -1251,8 +1251,8 @@ pub fn portable_service_logon_helper_paths() -> Option<(PathBuf, PathBuf)> {
          .home_dir()
          .join("AppData")
          .join("Local")
@@ -107,7 +107,7 @@ index a09783dc..95293013 100644
      Some((dir, dst))
  }
  
-@@ -1332,8 +1332,6 @@ pub fn lock_screen() {
+@@ -1336,8 +1336,6 @@ pub fn lock_screen() {
      }
  }
  
@@ -116,7 +116,7 @@ index a09783dc..95293013 100644
  fn get_subkey(name: &str, wow: bool) -> String {
      let tmp = format!(
          "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{}",
-@@ -1352,14 +1350,6 @@ fn get_valid_subkey() -> String {
+@@ -1356,14 +1354,6 @@ fn get_valid_subkey() -> String {
      if !get_reg_of(&subkey, "InstallLocation").is_empty() {
          return subkey;
      }
@@ -131,7 +131,7 @@ index a09783dc..95293013 100644
      let subkey = get_subkey(&app_name, true);
      if !get_reg_of(&subkey, "InstallLocation").is_empty() {
          return subkey;
-@@ -2036,9 +2026,10 @@ fn get_public_base_dir() -> PathBuf {
+@@ -2075,9 +2065,10 @@ fn get_public_base_dir() -> PathBuf {
  
  #[inline]
  pub fn get_custom_client_staging_dir() -> PathBuf {
@@ -144,7 +144,7 @@ index a09783dc..95293013 100644
  }
  
  /// Removes the custom client staging directory.
-@@ -4133,10 +4124,12 @@ pub fn try_remove_temp_update_files() {
+@@ -4176,10 +4167,12 @@ pub fn try_remove_temp_update_files() {
          if let Ok(entry) = entry {
              let path = entry.path();
              if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {

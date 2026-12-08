@@ -1,8 +1,8 @@
 diff --git a/src/platform/windows.rs b/src/platform/windows.rs
-index f41b931a..35d82ae5 100644
+index 06c2dae6..c3d98135 100644
 --- a/src/platform/windows.rs
 +++ b/src/platform/windows.rs
-@@ -1509,16 +1509,10 @@ pub fn copy_raw_cmd(src_raw: &str, _raw: &str, _path: &str) -> ResultType<String
+@@ -1513,16 +1513,10 @@ pub fn copy_raw_cmd(src_raw: &str, _raw: &str, _path: &str) -> ResultType<String
      return Ok(main_raw);
  }
  
@@ -23,7 +23,7 @@ index f41b931a..35d82ae5 100644
  
  #[inline]
 diff --git a/src/privacy_mode.rs b/src/privacy_mode.rs
-index 5757dee4..2cacd1ec 100644
+index 2daf63f5..7e2023b7 100644
 --- a/src/privacy_mode.rs
 +++ b/src/privacy_mode.rs
 @@ -1,7 +1,6 @@
@@ -34,7 +34,7 @@ index 5757dee4..2cacd1ec 100644
      ipc::{connect, Data},
      platform::is_installed,
  };
-@@ -97,18 +96,13 @@ lazy_static::lazy_static! {
+@@ -105,18 +104,13 @@ lazy_static::lazy_static! {
      pub static ref DEFAULT_PRIVACY_MODE_IMPL: String = {
          #[cfg(windows)]
          {
@@ -59,7 +59,7 @@ index 5757dee4..2cacd1ec 100644
              }.to_owned()
          }
          #[cfg(not(windows))]
-@@ -153,16 +147,6 @@ lazy_static::lazy_static! {
+@@ -161,16 +155,6 @@ lazy_static::lazy_static! {
          let mut map: HashMap<&'static str, PrivacyModeCreator> = HashMap::new();
          #[cfg(windows)]
          {
@@ -76,7 +76,7 @@ index 5757dee4..2cacd1ec 100644
              map.insert(win_virtual_display::PRIVACY_MODE_IMPL, |impl_key: &str| {
                      Box::new(win_virtual_display::PrivacyModeImpl::new(impl_key))
                  });
-@@ -357,17 +341,6 @@ pub fn get_supported_privacy_mode_impl() -> Vec<(&'static str, &'static str)> {
+@@ -441,17 +425,6 @@ pub fn get_supported_privacy_mode_impl() -> Vec<(&'static str, &'static str)> {
      {
          let mut vec_impls = Vec::new();
  

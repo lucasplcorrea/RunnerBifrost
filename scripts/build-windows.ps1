@@ -20,12 +20,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-function Write-Step {
-    param([Parameter(Mandatory = $true)][string]$Message)
-
-    Write-Host ""
-    Write-Host "[$(Get-Date -Format 'HH:mm:ss')] $Message"
-}
+. (Join-Path $PSScriptRoot "build-common.ps1")
 
 function Test-SymbolicLinkSupport {
     param([Parameter(Mandatory = $true)][string]$Root)
@@ -51,122 +46,6 @@ function Test-SymbolicLinkSupport {
         }
     }
     return $supported
-}
-
-function Get-LockValues {
-    param([Parameter(Mandatory = $true)][string]$Path)
-
-    $values = @{}
-    foreach ($line in Get-Content -LiteralPath $Path) {
-        if ($line -match '^([A-Z0-9_]+)=(.+)$') {
-            $values[$Matches[1]] = $Matches[2]
-        }
-    }
-    return $values
-}
-
-function Require-Command {
-    param([Parameter(Mandatory = $true)][string]$Name)
-
-    $command = Get-Command $Name -ErrorAction SilentlyContinue
-    if (-not $command) {
-        throw "Comando obrigatório não encontrado: $Name"
-    }
-    return $command.Source
-}
-
-function Invoke-Native {
-    param(
-        [Parameter(Mandatory = $true)][string]$FilePath,
-        [Parameter()][string[]]$Arguments = @()
-    )
-
-    Write-Host "> $FilePath $($Arguments -join ' ')"
-    # Windows PowerShell 5.1 converte cada linha de stderr de um programa
-    # nativo em NativeCommandError e, com ErrorActionPreference=Stop, encerra o
-    # script mesmo quando o programa termina com sucesso. rustup, cargo, git,
-    # flutter e vcpkg escrevem progresso em stderr; o resultado é decidido
-    # somente pelo exit code.
-    $previousErrorActionPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = "Continue"
-        # Uma linha vazia em stderr vira um ErrorRecord sem mensagem, cuja
-        # conversão para texto mostraria "System.Management.Automation.RemoteException".
-        & $FilePath @Arguments 2>&1 | ForEach-Object {
-            if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" }
-        } | Out-Host
-        $exitCode = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $previousErrorActionPreference
-    }
-    if ($exitCode -ne 0) {
-        throw "O comando falhou com código ${exitCode}: $FilePath"
-    }
-}
-
-function Get-NativeOutput {
-    param(
-        [Parameter(Mandatory = $true)][string]$FilePath,
-        [Parameter()][string[]]$Arguments = @()
-    )
-
-    # Como Invoke-Native, mas devolve somente o stdout para ser interpretado.
-    $previousErrorActionPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = "Continue"
-        $output = @(& $FilePath @Arguments 2>$null)
-        $exitCode = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $previousErrorActionPreference
-    }
-    if ($exitCode -ne 0) {
-        throw "O comando falhou com código ${exitCode}: $FilePath"
-    }
-    return $output
-}
-
-function Test-NativeSuccess {
-    param(
-        [Parameter(Mandatory = $true)][string]$FilePath,
-        [Parameter()][string[]]$Arguments = @()
-    )
-
-    # Windows PowerShell converte a saída stderr de programas nativos em
-    # NativeCommandError quando ErrorActionPreference=Stop. Alguns probes, como
-    # `git apply --check`, usam código de saída diferente de zero como resultado
-    # esperado; nesses casos precisamos avaliar somente o exit code.
-    $previousErrorActionPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = "Continue"
-        & $FilePath @Arguments 2>$null | Out-Null
-        return $LASTEXITCODE -eq 0
-    } finally {
-        $ErrorActionPreference = $previousErrorActionPreference
-    }
-}
-
-function Get-CheckedDownload {
-    param(
-        [Parameter(Mandatory = $true)][string]$Url,
-        [Parameter(Mandatory = $true)][string]$Sha256,
-        [Parameter(Mandatory = $true)][string]$Destination
-    )
-
-    if (Test-Path -LiteralPath $Destination) {
-        $currentHash = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($currentHash -eq $Sha256.ToLowerInvariant()) {
-            return
-        }
-        Remove-Item -LiteralPath $Destination -Force
-    }
-
-    Write-Host "Baixando $Url"
-    Invoke-WebRequest -Uri $Url -OutFile $Destination
-    $downloadedHash = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($downloadedHash -ne $Sha256.ToLowerInvariant()) {
-        Remove-Item -LiteralPath $Destination -Force
-        throw "SHA-256 inesperado para $Url"
-    }
 }
 
 function Get-FlutterSdk {
@@ -222,86 +101,6 @@ function Get-FlutterSdk {
         throw "Flutter em $sdkDirectory é $($metadata.frameworkVersion), esperado $Version"
     }
     return $sdkDirectory
-}
-
-function Assert-ServerParameters {
-    param(
-        [Parameter(Mandatory = $true)][string]$Server,
-        [Parameter(Mandatory = $true)][string]$Key
-    )
-
-    if ($Server -notmatch '^[A-Za-z0-9.-]+(:\d{1,5})?$') {
-        throw "RendezvousServer inválido: use somente host ou host:porta, por exemplo rustdesk.bc2c.com.br."
-    }
-    try {
-        $keyBytes = [Convert]::FromBase64String($Key)
-    } catch {
-        throw "ServerKey inválida: informe a chave pública do hbbs em Base64 (conteúdo de id_ed25519.pub)."
-    }
-    if ($keyBytes.Length -ne 32) {
-        throw "ServerKey inválida: a chave pública do hbbs deve conter 32 bytes em Base64."
-    }
-}
-
-function Set-EmbeddedServer {
-    param(
-        [Parameter(Mandatory = $true)][string]$ConfigPath,
-        [string]$Server,
-        [string]$Key,
-        [switch]$ValidateOnly
-    )
-
-    # O RustDesk 1.5.0 não lê o servidor padrão de variáveis de build; as duas
-    # constantes abaixo são a única origem do servidor e da chave padrão.
-    $definitions = @(
-        [PSCustomObject]@{
-            Name = "RENDEZVOUS_SERVERS"
-            Pattern = '(?m)^pub const RENDEZVOUS_SERVERS: &\[&str\] = &\[[^\r\n]*\];'
-            Line = "pub const RENDEZVOUS_SERVERS: &[&str] = &[`"$Server`"];"
-        },
-        [PSCustomObject]@{
-            Name = "RS_PUB_KEY"
-            Pattern = '(?m)^pub const RS_PUB_KEY: &str = "[^"\r\n]*";'
-            Line = "pub const RS_PUB_KEY: &str = `"$Key`";"
-        }
-    )
-    $original = [IO.File]::ReadAllText($ConfigPath)
-    $updated = $original
-    foreach ($definition in $definitions) {
-        $found = [regex]::Matches($updated, $definition.Pattern)
-        if ($found.Count -ne 1) {
-            throw "Constante $($definition.Name) não encontrada exatamente uma vez em $ConfigPath."
-        }
-        if (-not $ValidateOnly) {
-            $match = $found[0]
-            $updated = $updated.Substring(0, $match.Index) + $definition.Line + $updated.Substring($match.Index + $match.Length)
-        }
-    }
-    if ($ValidateOnly) {
-        return
-    }
-    # Gravar somente quando houver diferença preserva o cache incremental do
-    # Cargo entre builds com o mesmo servidor.
-    if ($updated -cne $original) {
-        [IO.File]::WriteAllText($ConfigPath, $updated, [Text.UTF8Encoding]::new($false))
-        Write-Host "Servidor $Server embutido em $ConfigPath"
-    } else {
-        Write-Host "Servidor $Server já estava embutido em $ConfigPath"
-    }
-}
-
-function Test-BinaryContains {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)][string]$Text,
-        [switch]$IgnoreCase
-    )
-
-    # Latin-1 mapeia cada byte para um caractere, permitindo procurar strings
-    # ASCII dentro de um binário sem depender da codificação do arquivo.
-    $content = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Path))
-    $comparison = if ($IgnoreCase) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
-    return $content.IndexOf($Text, $comparison) -ge 0
 }
 
 function Get-MsiColumnValues {
@@ -362,18 +161,7 @@ $git = Require-Command "git.exe"
 $rustup = Require-Command "rustup.exe"
 $python = Require-Command "python.exe"
 
-$sourceCommit = (& $git -C $source rev-parse HEAD).Trim()
-if ($sourceCommit -ne $upstreamLock.RUSTDESK_COMMIT) {
-    throw "Fonte RustDesk em commit inesperado: $sourceCommit"
-}
-$identityFile = Join-Path $source "src\bifrost_product.rs"
-if (-not (Test-Path -LiteralPath $identityFile)) {
-    throw "Patch BifrostRemote não encontrado na fonte preparada."
-}
-$identity = Get-Content -LiteralPath $identityFile -Raw
-if ($identity -notmatch 'APP_NAME: &str = "BifrostRemote"') {
-    throw "A identidade aplicada não é BifrostRemote."
-}
+$sourceCommit = Assert-PreparedSource -Git $git -Source $source -ClientDirectory $clientDirectory -ExpectedCommit $upstreamLock.RUSTDESK_COMMIT
 # O serviço instalado aponta para <APP_NAME>.exe. Se o Flutter continuar
 # gerando rustdesk.exe, o serviço quebra e o pacote passa a disputar processos
 # e diretórios com o RustDesk oficial.
@@ -384,16 +172,6 @@ if ($flutterCMake -notmatch 'set\(BINARY_NAME "BifrostRemote"\)') {
 $buildScript = Get-Content -LiteralPath (Join-Path $source "build.py") -Raw
 if ($buildScript -notmatch [regex]::Escape('{flutter_build_dir_2}/BifrostRemote.exe')) {
     throw "O empacotador portátil não usa BifrostRemote.exe. Prepare a fonte novamente com todos os patches."
-}
-# A marca da BC2C é copiada por prepare-source.sh; sem ela o cliente sairia com o
-# ícone e o logotipo do RustDesk.
-$brandingRoot = Join-Path $clientDirectory "branding\files"
-foreach ($asset in Get-ChildItem -LiteralPath $brandingRoot -Recurse -File) {
-    $relative = $asset.FullName.Substring($brandingRoot.Length).TrimStart("\", "/")
-    $target = Join-Path $source $relative
-    if (-not (Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $asset.FullName).Hash) {
-        throw "Arquivo de marca ausente ou diferente na fonte: $relative. Prepare a fonte novamente."
-    }
 }
 $hbbConfig = Join-Path $source "libs\hbb_common\src\config.rs"
 Set-EmbeddedServer -ConfigPath $hbbConfig -ValidateOnly
@@ -546,12 +324,20 @@ try {
     }
     $pubspecText = $pubspecText -replace 'extended_text: 14\.0\.0', 'extended_text: 13.0.0'
     [IO.File]::WriteAllText($pubspec, $pubspecText, [Text.UTF8Encoding]::new($false))
+    # Desde a 1.5.4 o RustDesk guarda, como diff, o que o Flutter 3.22 da ponte resolve
+    # diferente no pubspec.lock, e exige o lock (--enforce-lockfile), como no bridge.yml.
+    $bridgeLockDiff = Join-Path $source ".github\patches\flutter_3.22_bridge_pubspec.lock.diff"
+    $pubGetArguments = @("--verbose", "pub", "get")
+    if (Test-Path -LiteralPath $bridgeLockDiff) {
+        Invoke-Native -FilePath $git -Arguments @("-C", $source, "apply", $bridgeLockDiff)
+        $pubGetArguments += "--enforce-lockfile"
+    }
 
     Write-Step "[3/8] Resolvendo dependências Dart (pub.dev e GitHub)"
     Write-Host "Na primeira execução esta etapa pode levar vários minutos. O modo detalhado mostrará a dependência em andamento."
     Push-Location (Join-Path $source "flutter")
     try {
-        Invoke-Native -FilePath $bridgeFlutter -Arguments @("--verbose", "pub", "get")
+        Invoke-Native -FilePath $bridgeFlutter -Arguments $pubGetArguments
     } finally {
         Pop-Location
     }
@@ -637,6 +423,13 @@ $env:PATH = "$(Join-Path $flutterBuildRoot 'bin');$shimDirectory;$env:PATH"
 
 Write-Step "[7/8] Validando o ambiente Flutter e Visual Studio"
 Invoke-Native -FilePath $buildFlutter -Arguments @("doctor", "-v")
+# Como o flutter-build.yml do RustDesk: o build usa exatamente o pubspec.lock da fonte.
+Push-Location (Join-Path $source "flutter")
+try {
+    Invoke-Native -FilePath $buildFlutter -Arguments @("pub", "get", "--enforce-lockfile")
+} finally {
+    Pop-Location
+}
 Write-Step "[8/8] Compilando o executável Windows"
 # O build.py renomeia o pacote com os.rename, que no Windows falha quando o
 # artefato de um build anterior ainda existe. Removê-lo também garante que as
@@ -762,25 +555,10 @@ $artifacts = @(
 foreach ($item in $artifacts) {
     $path = Join-Path $OutputDirectory $item.Name
     Copy-Item -LiteralPath $item.Source -Destination $path -Force
-    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
-    Set-Content -LiteralPath "$path.sha256" -Value "$hash  $($item.Name)" -Encoding Ascii
-    $item | Add-Member -NotePropertyName Sha256 -NotePropertyValue $hash
+    $item | Add-Member -NotePropertyName Sha256 -NotePropertyValue (Write-ArtifactChecksum -Path $path)
 }
 
-$bifrostCommit = "unknown"
-$bifrostDirty = $null
-try {
-    $revision = "$(& $git -C $clientDirectory rev-parse HEAD)".Trim()
-    if ($LASTEXITCODE -eq 0 -and $revision) {
-        $bifrostCommit = $revision
-        $bifrostDirty = [bool](& $git -C $clientDirectory status --porcelain)
-    }
-} catch {
-    Write-Host "Não foi possível identificar o commit do Bifrost: $($_.Exception.Message)"
-}
-$patches = @(Get-ChildItem -LiteralPath (Join-Path $clientDirectory "patches") -Filter "*.patch" | Sort-Object Name | ForEach-Object {
-    [PSCustomObject]@{ name = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
-})
+$provenance = Get-BuildProvenance -Git $git -ClientDirectory $clientDirectory
 $manifest = [ordered]@{
     product = "BifrostRemote"
     channel = "lab"
@@ -792,11 +570,8 @@ $manifest = [ordered]@{
         commit = $upstreamLock.RUSTDESK_COMMIT
         hbbCommonCommit = $upstreamLock.HBB_COMMON_COMMIT
     }
-    bifrost = [ordered]@{
-        commit = $bifrostCommit
-        dirty = $bifrostDirty
-    }
-    patches = $patches
+    bifrost = $provenance.Bifrost
+    patches = $provenance.Patches
     server = [ordered]@{ rendezvous = $RendezvousServer; publicKey = $ServerKey }
     signed = $false
     builtAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")

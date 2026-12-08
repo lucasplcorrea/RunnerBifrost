@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 625f45d5..5595ae87 100644
+index dceaa0c4..e127cd96 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -259,10 +259,11 @@ webrtc-util = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d
@@ -41,7 +41,7 @@ index ca506fa5..49a0dc48 100644
          END
      END
 diff --git a/libs/portable/Cargo.toml b/libs/portable/Cargo.toml
-index 2074525d..6b8f5e16 100644
+index 0422d46e..1e4ed4e7 100644
 --- a/libs/portable/Cargo.toml
 +++ b/libs/portable/Cargo.toml
 @@ -27,10 +27,11 @@ windows = { version = "0.61", features = [
@@ -104,10 +104,10 @@ index b14906fe..816033bf 100644
      fn broker_name_is_product_specific() {
          assert_eq!(
 diff --git a/src/platform/windows.rs b/src/platform/windows.rs
-index 95293013..f41b931a 100644
+index a487e8b0..06c2dae6 100644
 --- a/src/platform/windows.rs
 +++ b/src/platform/windows.rs
-@@ -1644,6 +1644,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
+@@ -1683,6 +1683,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
          version_build = versions[2];
      }
      let app_name = crate::get_app_name();
@@ -115,7 +115,7 @@ index 95293013..f41b931a 100644
  
      let current_exe = std::env::current_exe()?;
      let cur_exe = current_exe
-@@ -1668,7 +1669,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
+@@ -1707,7 +1708,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
      let tmp_path = "%RUSTDESK_OUTPUT_DIR%".to_owned();
      let (mk_shortcut_commands, mk_shortcut_file) = staged_shortcut_commands(
          shortcut_bytes(&exe, None, shortcut_icon_location.as_deref())?,
@@ -124,7 +124,7 @@ index 95293013..f41b931a 100644
      )?;
      let (uninstall_shortcut_commands, uninstall_shortcut_file) = staged_shortcut_commands(
          shortcut_bytes(&exe, Some("--uninstall"), Some("msiexec.exe"))?,
-@@ -1684,7 +1685,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
+@@ -1723,7 +1724,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
          shortcuts = format!(
              "copy /Y \"{}\\{}.lnk\" \"%PUBLIC%\\Desktop\\\"",
              tmp_path,
@@ -133,7 +133,7 @@ index 95293013..f41b931a 100644
          );
          reg_value_desktop_shortcuts = "1".to_owned();
      }
-@@ -1692,7 +1693,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
+@@ -1731,7 +1732,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
          shortcuts = format!(
              "{shortcuts}
  md \"{start_menu}\"
@@ -142,7 +142,7 @@ index 95293013..f41b931a 100644
  copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{start_menu}\\\"
       "
          );
-@@ -1716,7 +1717,7 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{start_menu}\\\"
+@@ -1755,7 +1756,7 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{start_menu}\\\"
      // Note: without if exist, the bat may exit in advance on some Windows7 https://github.com/rustdesk/rustdesk/issues/895
      let dels = format!(
          "
@@ -151,7 +151,7 @@ index 95293013..f41b931a 100644
  if exist \"{tmp_path}\\Uninstall {app_name}.lnk\" del /f /q \"{tmp_path}\\Uninstall {app_name}.lnk\"
  if exist \"{tmp_path}\\{app_name} Tray.lnk\" del /f /q \"{tmp_path}\\{app_name} Tray.lnk\"
          "
-@@ -1893,11 +1894,13 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
+@@ -1932,11 +1933,13 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
      if exist \"{path}\" rd /s /q \"{path}\"
      if exist \"{start_menu}\" rd /s /q \"{start_menu}\"
      if exist \"%PUBLIC%\\Desktop\\{app_name}.lnk\" del /f /q \"%PUBLIC%\\Desktop\\{app_name}.lnk\"
