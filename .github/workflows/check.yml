@@ -67,12 +67,19 @@ jobs:
           source="$RUNNER_TEMP/rustdesk-$latest"
           git clone --quiet --filter=blob:none --depth 1 --branch "$latest" https://github.com/rustdesk/rustdesk.git "$source"
           commit="$(git -C "$source" rev-parse HEAD)"
+          # Aplica em sequência, como o prepare-source.sh: um patch pode alterar o que o
+          # anterior criou (o 0003 mexe no bifrost_product.rs do 0001). Depois de uma
+          # falha, os seguintes não são testados, porque o resultado não seria confiável.
           result=""
+          failed=""
           for patch in patches/*.patch; do
-            if output="$(git -C "$source" apply --check "$GITHUB_WORKSPACE/$patch" 2>&1)"; then
+            if [[ -n "$failed" ]]; then
+              result+="- \`$(basename "$patch")\`: não testado (depende de \`$failed\`)"$'\n'
+            elif output="$(git -C "$source" apply "$GITHUB_WORKSPACE/$patch" 2>&1)"; then
               result+="- \`$(basename "$patch")\`: aplica sem ajuste"$'\n'
             else
-              result+="- \`$(basename "$patch")\`: **não aplica**"$'\n\n```\n'"$output"$'\n```\n'
+              failed="$(basename "$patch")"
+              result+="- \`$failed\`: **não aplica**"$'\n\n```\n'"$output"$'\n```\n'
             fi
           done
 
