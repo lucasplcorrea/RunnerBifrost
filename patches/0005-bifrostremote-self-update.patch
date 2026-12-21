@@ -1,0 +1,261 @@
+diff --git a/src/bifrost_product.rs b/src/bifrost_product.rs
+index 816033bf..b8b5ed24 100644
+--- a/src/bifrost_product.rs
++++ b/src/bifrost_product.rs
+@@ -13,8 +13,71 @@ pub const fn is_bifrost_product() -> bool {
+     true
+ }
+ 
++/// Atualização automática própria: o atualizador verificado do RustDesk consulta o
++/// Bifrost em vez da RustDesk e só aceita metadados assinados pela chave da BC2C
++/// (`update_metadata.rs`). O Bifrost só oferece uma versão liberada para todos.
++pub const UPDATE_CHECK_URL: &str = "https://bifrost.bc2c.com.br/api/v1/client/self-update";
++/// Página de cada versão; metadados e instaladores ficam em `<prefixo><versão>/`.
++pub const UPDATE_RELEASE_URL_PREFIX: &str = "https://bifrost.bc2c.com.br/suporte/atualizacao/";
++pub const UPDATE_METADATA_FILE: &str = "bifrostremote-update.json";
++/// A pasta temporária do serviço é compartilhada com o RustDesk: os downloads levam
++/// o nome do produto, que é o que a limpeza de temporários deste produto apaga.
++pub const UPDATE_FILE_PREFIX: &str = "bifrostremote-";
++
+ pub fn init() {
+     *hbb_common::config::APP_NAME.write().unwrap() = APP_NAME.to_owned();
++    // Atualização automática ligada por padrão; desligar nas configurações continua valendo.
++    hbb_common::config::DEFAULT_SETTINGS
++        .write()
++        .unwrap()
++        .entry(base::config::keys::OPTION_ALLOW_AUTO_UPDATE.to_owned())
++        .or_insert_with(|| "Y".to_owned());
++}
++
++/// Máquinas com o agente do Bifrost recebem o cliente pelo agente, que respeita o
++/// piloto, a janela de manutenção e confere a instalação; o atualizador próprio fica parado.
++pub fn is_agent_managed() -> bool {
++    #[cfg(windows)]
++    {
++        use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
++        return RegKey::predef(HKEY_LOCAL_MACHINE)
++            .open_subkey("SYSTEM\\CurrentControlSet\\Services\\BifrostAgent")
++            .is_ok();
++    }
++    #[allow(unreachable_code)]
++    false
++}
++
++/// Versão X.Y.Z, como as pastas de atualização do Bifrost.
++fn is_release_id(release_id: &str) -> bool {
++    let parts = release_id.split('.').collect::<Vec<_>>();
++    parts.len() == 3
++        && parts
++            .iter()
++            .all(|part| (1..=4).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()))
++}
++
++/// Versão a partir da página `<UPDATE_RELEASE_URL_PREFIX><versão>` devolvida pelo Bifrost.
++pub fn release_id_from_update_url(update_url: &str) -> hbb_common::ResultType<String> {
++    match update_url.strip_prefix(UPDATE_RELEASE_URL_PREFIX) {
++        Some(release_id) if is_release_id(release_id) => Ok(release_id.to_owned()),
++        _ => hbb_common::bail!("Update URL is not a BifrostRemote release URL: {}", update_url),
++    }
++}
++
++/// Onde salvar um instalador baixado de `<prefixo><versão>/<arquivo>`.
++pub fn update_download_file_from_url(url: &str) -> Option<std::path::PathBuf> {
++    let (release_id, file_name) = url.strip_prefix(UPDATE_RELEASE_URL_PREFIX)?.split_once('/')?;
++    if !is_release_id(release_id)
++        || !file_name.starts_with(UPDATE_FILE_PREFIX)
++        || file_name.contains("..")
++        || !file_name
++            .bytes()
++            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
++    {
++        return None;
++    }
++    Some(std::env::temp_dir().join(file_name))
+ }
+ 
+ #[cfg(test)]
+@@ -34,6 +97,35 @@ mod tests {
+         assert!(!SHORTCUT_NAME.contains(|c: char| "\\/:*?\"<>|%".contains(c)));
+     }
+ 
++    #[test]
++    fn update_urls_accept_only_the_bifrost_release_layout() {
++        let page = format!("{UPDATE_RELEASE_URL_PREFIX}1.5.5");
++        assert_eq!(release_id_from_update_url(&page).unwrap(), "1.5.5");
++        for url in [
++            "https://github.com/rustdesk/rustdesk/releases/tag/1.5.5",
++            "https://bifrost.bc2c.com.br/suporte/atualizacao/",
++            "https://bifrost.bc2c.com.br/suporte/atualizacao/1.5.5/x",
++            "https://bifrost.bc2c.com.br/suporte/atualizacao/1.5.5?x",
++            "https://bifrost.bc2c.com.br/suporte/atualizacao/..",
++            "https://bifrost.bc2c.com.br/suporte/atualizacao/1.5",
++        ] {
++            assert!(release_id_from_update_url(url).is_err(), "{url}");
++        }
++        let file = format!("{UPDATE_RELEASE_URL_PREFIX}1.5.5/bifrostremote-1.5.5-x86_64.exe");
++        assert!(update_download_file_from_url(&file)
++            .unwrap()
++            .ends_with("bifrostremote-1.5.5-x86_64.exe"));
++        for url in [
++            format!("{UPDATE_RELEASE_URL_PREFIX}1.5.5/rustdesk-1.5.5-x86_64.exe"),
++            format!("{UPDATE_RELEASE_URL_PREFIX}1.5.5/bifrostremote-a/b.exe"),
++            format!("{UPDATE_RELEASE_URL_PREFIX}1.5.5/bifrostremote-..exe"),
++            format!("{UPDATE_RELEASE_URL_PREFIX}../bifrostremote-1.exe"),
++            "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/bifrostremote-1.exe".to_owned(),
++        ] {
++            assert!(update_download_file_from_url(&url).is_none(), "{url}");
++        }
++    }
++
+     #[test]
+     fn broker_name_is_product_specific() {
+         assert_eq!(
+diff --git a/src/common.rs b/src/common.rs
+index 0c05a935..770ee605 100644
+--- a/src/common.rs
++++ b/src/common.rs
+@@ -1079,6 +1079,9 @@ pub fn check_software_update() {
+ }
+ 
+ pub(crate) fn release_id_from_update_url(update_url: &str) -> ResultType<String> {
++    if crate::bifrost_product::is_bifrost_product() {
++        return crate::bifrost_product::release_id_from_update_url(update_url);
++    }
+     let url = url::Url::parse(update_url)?;
+     if url.scheme() != "https" || url.host_str() != Some("github.com") {
+         bail!(
+@@ -1164,6 +1167,11 @@ fn clear_software_update_url() {
+ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
+     let resp: hbb_common::VersionCheckResponse = serde_json::from_slice(&bytes)?;
+     let response_url = resp.url;
++    // O Bifrost responde com URL vazia quando não há versão liberada para todos.
++    if response_url.is_empty() && crate::bifrost_product::is_bifrost_product() {
++        clear_software_update_url();
++        return Ok(());
++    }
+     let release_id = release_id_from_update_url(&response_url)?;
+     let latest_release_version = display_version_from_release_id(&release_id)?;
+ 
+@@ -1190,6 +1198,11 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
+ pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
+     let (request, url) =
+         hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
++    let url = if crate::bifrost_product::is_bifrost_product() {
++        crate::bifrost_product::UPDATE_CHECK_URL.to_owned()
++    } else {
++        url
++    };
+     let proxy_conf = Config::get_socks();
+     let tls_url = get_url_for_tls(&url, &proxy_conf);
+     let tls_type = get_cached_tls_type(tls_url);
+diff --git a/src/platform/windows/verified_update.rs b/src/platform/windows/verified_update.rs
+index 64dae1a8..8d9c1e54 100644
+--- a/src/platform/windows/verified_update.rs
++++ b/src/platform/windows/verified_update.rs
+@@ -12,7 +12,8 @@ use std::path::Path;
+ 
+ pub use file::{copy_and_verify_update_file_sha256, VerifiedUpdateFile};
+ 
+-const VERIFIED_UPDATE_FILE_PREFIX: &str = "rustdesk-verified-";
++// Com o nome do produto: a limpeza de temporários do RustDesk apaga "rustdesk-*".
++const VERIFIED_UPDATE_FILE_PREFIX: &str = "bifrostremote-verified-";
+ const VERIFIED_EXE_FILENAME: &str = "update.exe";
+ const VERIFIED_MSI_FILENAME: &str = "update.msi";
+ const VERIFIED_UPDATE_COPY_FAILURE_EXIT_CODE: u32 = 0x5253_0009;
+diff --git a/src/update_metadata.rs b/src/update_metadata.rs
+index 7dd275fb..d781a508 100644
+--- a/src/update_metadata.rs
++++ b/src/update_metadata.rs
+@@ -20,19 +20,23 @@ use artifact::{validate_artifact, validate_artifact_file_name, ArtifactUrlPolicy
+ #[cfg(target_os = "macos")]
+ pub(crate) use offline::{verify_offline_update_metadata, OfflineUpdateMetadataRequirements};
+ 
+-const UPDATE_METADATA_SIGNATURE_CONTEXT: &[u8] = b"RustDesk update metadata v1\n";
+-const UPDATE_APP: &str = "rustdesk";
+-pub(crate) const PUBLIC_UPDATE_PACKAGE_ID: &str = "rustdesk";
++// BifrostRemote: contexto, app e pacote próprios, para que metadados do RustDesk
++// (ou de outro produto) nunca sejam aceitos aqui e vice-versa.
++const UPDATE_METADATA_SIGNATURE_CONTEXT: &[u8] = b"BifrostRemote update metadata v1\n";
++const UPDATE_APP: &str = "bifrostremote";
++pub(crate) const PUBLIC_UPDATE_PACKAGE_ID: &str = "bifrostremote";
+ const METADATA_SCHEMA_VERSION: u32 = 1;
+ const SIGNATURE_SCHEMA_VERSION: u32 = 1;
+ const SIGNATURE_ALGORITHM: &str = "ed25519";
+ 
++// Chave bc2c-2026 do Bifrost (bootstrap/internal/update/keys.go), a mesma que assina
++// as atualizações entregues pelo agente; o contexto acima separa os dois formatos.
+ const TRUSTED_UPDATE_KEYS: &[TrustedUpdateKey] = &[TrustedUpdateKey {
+-    key_id: "2026-ed25519-main",
++    key_id: "bc2c-2026",
+     algorithm: SIGNATURE_ALGORITHM,
+     public_key: [
+-        52, 214, 32, 65, 191, 134, 137, 75, 157, 74, 67, 221, 150, 161, 118, 215, 218, 35, 236,
+-        156, 127, 120, 133, 156, 197, 141, 37, 22, 47, 106, 181, 177,
++        174, 67, 19, 99, 149, 69, 162, 249, 223, 193, 19, 171, 220, 160, 82, 220, 50, 183, 133,
++        165, 69, 40, 79, 67, 151, 71, 251, 83, 17, 238, 90, 126,
+     ],
+ }];
+ 
+diff --git a/src/updater.rs b/src/updater.rs
+index 53374392..c50f7729 100644
+--- a/src/updater.rs
++++ b/src/updater.rs
+@@ -193,13 +193,20 @@ fn check_update(manually: bool) -> ResultType<()> {
+     if !manually {
+         return Ok(());
+     }
++    // O BifrostRemote conta como cliente customizado (APP_NAME próprio), mas tem MSI
++    // próprio: uma instalação por MSI se atualiza com o MSI.
+     #[cfg(target_os = "windows")]
+-    let update_msi = crate::platform::is_msi_installed()? && !crate::is_custom_client();
++    let update_msi = crate::platform::is_msi_installed()?
++        && (!crate::is_custom_client() || crate::bifrost_product::is_bifrost_product());
+     #[cfg(not(target_os = "windows"))]
+     let update_msi = false;
+     if !(manually || config::Config::get_bool_option(keys::OPTION_ALLOW_AUTO_UPDATE)) {
+         return Ok(());
+     }
++    if crate::bifrost_product::is_agent_managed() {
++        log::debug!("BifrostRemote is updated by the Bifrost agent on this machine.");
++        return Ok(());
++    }
+     do_check_software_update()?;
+ 
+     let update_url = crate::common::SOFTWARE_UPDATE_URL.lock().unwrap().clone();
+diff --git a/src/updater/artifact.rs b/src/updater/artifact.rs
+index 39a8245f..6bf342d7 100644
+--- a/src/updater/artifact.rs
++++ b/src/updater/artifact.rs
+@@ -106,9 +106,19 @@ pub(super) fn verified_update_artifact_from_release_page_url(
+ ) -> ResultType<VerifiedUpdateArtifact> {
+     let release_id = release_id_from_update_url(update_url)?;
+     let display_version = display_version_from_release_id(&release_id)?;
+-    let expected_artifact_url_prefix =
+-        format!("https://github.com/rustdesk/rustdesk/releases/download/{release_id}/");
+-    let metadata_url = format!("{expected_artifact_url_prefix}rustdesk-update.json");
++    let (expected_artifact_url_prefix, metadata_url) =
++        if crate::bifrost_product::is_bifrost_product() {
++            let prefix = format!(
++                "{}{release_id}/",
++                crate::bifrost_product::UPDATE_RELEASE_URL_PREFIX
++            );
++            let metadata = format!("{prefix}{}", crate::bifrost_product::UPDATE_METADATA_FILE);
++            (prefix, metadata)
++        } else {
++            let prefix = format!("https://github.com/rustdesk/rustdesk/releases/download/{release_id}/");
++            let metadata = format!("{prefix}rustdesk-update.json");
++            (prefix, metadata)
++        };
+     let signature_url = format!("{metadata_url}.sig");
+     let metadata_bytes = fetch_update_sidecar_bytes(&metadata_url)?;
+     let signature_bytes = fetch_update_sidecar_bytes(&signature_url)?;
+@@ -155,6 +165,9 @@ fn read_limited_response_bytes<R: Read>(
+ }
+ 
+ pub fn get_update_download_file_from_url(url: &str) -> Option<PathBuf> {
++    if crate::bifrost_product::is_bifrost_product() {
++        return crate::bifrost_product::update_download_file_from_url(url);
++    }
+     let parsed = url::Url::parse(url).ok()?;
+     // Check the raw prefix before Url normalizes default ports.
+     if !url.starts_with("https://github.com/")
